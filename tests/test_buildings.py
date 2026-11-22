@@ -71,3 +71,14 @@ def test_resized_frame_is_refused():
     model = FakeDetector([(0, 0.9, (0, 0, 9, 9))])
     with pytest.raises(ValueError):
         detect_buildings(np.zeros((540, 960, 3), np.uint8), model)
+
+
+def test_battle_boxes_keep_only_scouted_buildings_still_standing():
+    from vision.buildings import Building, still_standing
+
+    storage = Building("elixir_storage", 500, 400, 580, 480, 0.93)
+    mine = Building("gold_mine", 900, 300, 960, 360, 0.91)
+    panned = Building("elixir_storage", 500, 331, 580, 411, 0.92)  # the view moved 69 px (battle 20261116_231207)
+    rubble = Building("gold_storage", 900, 300, 960, 360, 0.42)  # a destroyed mine, read as a weak gold_storage
+    relabelled = Building("gold_storage", 505, 405, 585, 485, 0.71)  # rubble where the elixir storage stood
+    assert still_standing([panned, rubble, relabelled], [storage, mine]) == [panned]

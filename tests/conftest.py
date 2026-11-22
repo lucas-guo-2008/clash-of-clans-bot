@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 
 import main  # noqa: E402
 from policy import thresholds  # noqa: E402
-from policy.navigator import STAR  # noqa: E402
+from policy.navigator import BAR, STAR  # noqa: E402
 from vision.buttons import load_button_templates  # noqa: E402
 from vision.glyphs import load_digit_templates  # noqa: E402
 from vision.result import load_result_templates  # noqa: E402
@@ -38,6 +38,7 @@ def pinned_settings(monkeypatch):
     monkeypatch.setattr(main, "DECK", DECK)
     monkeypatch.setattr(main, "ITERATIONS", 1)
     monkeypatch.setattr(main, "ARMS", (STAR,))
+    monkeypatch.setattr(main, "SEARCHES", (BAR,))
     monkeypatch.setattr(main, "HOME_SETTLE_SECONDS", 0.0)  # the sequences predate it; test_loop checks it on its own
 
 

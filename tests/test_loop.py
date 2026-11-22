@@ -13,6 +13,7 @@ import main
 from policy import thresholds
 from policy.navigator import (GATE_STABLE_FRAMES, GATE_TIMEOUT, PATIENCE_SECONDS, STALL_SECONDS,
                               STAR_STABLE_FRAMES)
+from policy.navigator import BAR as BAR_SEARCH, FIRST as FIRST_SEARCH
 from policy.navigator import FULL as FULL_ARM, STALL as STALL_ARM, STAR as STAR_ARM  # STALL here is a frame count
 from tests.conftest import SIX_CARD_DECK
 from vision.deploy import UI_RECTS, deck_slots, deploy_points
@@ -151,6 +152,37 @@ def test_search_cap_attacks_after_enough_skips_in_a_row(run, frame, monkeypatch,
     assert as_planned(taps[2 : 2 + len(deploy)], frame(SCOUT_AT)) == deploy
     assert [(b["decision"], b["nexts"]) for b in bases] == [("next", 0), ("next", 1), ("attack", 2)]
     assert run_record["thresholds"] == {"total": 50_000_000, "max_nexts": 2, "max_unreadable": 3}
+
+
+class Alternating:
+    """An rng stand-in: each call picks the next option of the sequence it is given."""
+
+    def __init__(self):
+        self.calls = {}
+
+    def choice(self, options):
+        n = self.calls.get(options, 0)
+        self.calls[options] = n + 1
+        return options[n % len(options)]
+
+
+def test_each_search_draws_how_it_picks_its_base_and_records_it(run, monkeypatch, tmp_path):
+    # The threshold A/B: per search, so both arms see the same Town Hall, hour and league.
+    monkeypatch.setattr(thresholds, "MIN_TOTAL", 50_000_000)
+    monkeypatch.setattr(thresholds, "MAX_NEXTS", 1)
+    monkeypatch.setattr(main, "ITERATIONS", 2)
+    monkeypatch.setattr(main, "SEARCHES", (FIRST_SEARCH, BAR_SEARCH))
+    monkeypatch.setattr(main, "rng", Alternating())
+    battle = [(SCOUT_AT, SCOUT), (7, HOLD), (8, SETTLE + 2), ("cloud", HOLD)]
+    home = [(25, HOLD), (2, HOLD), (3, HOLD), ("cloud", HOLD)]
+    code, taps = run([*battle, *home, (SCOUT_AT, SCOUT), ("cloud", HOLD), *battle, 25])
+    bases = read_log(tmp_path, main.BASES_LOG)
+    [run_record] = read_log(tmp_path, main.RUNS_LOG)
+
+    assert code == 0
+    assert [(b["decision"], b["search"]) for b in bases] == [("attack", "first"), ("next", "bar"), ("attack", "bar")]
+    assert taps.count(NEXT) == 1
+    assert run_record["searches"] == ["first", "bar"]
 
 
 def test_six_card_deck_drops_all_three_heroes(run, frame, monkeypatch):

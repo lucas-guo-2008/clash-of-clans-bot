@@ -33,10 +33,10 @@ from capture.adb import connect, grab_frame
 from capture.stream import Stream
 from control.tap import tap_match, tap_point
 from policy import thresholds
-from policy.navigator import (ABORT, ARMS, DEPLOY, FULL, GATE_TIMEOUT, PATIENCE_SECONDS, STALL, STALL_SECONDS, STAR,
-                              TAP, UNGATED, WAIT, Action, battle_stalled, decide, gate_open, star_won)
+from policy.navigator import (ABORT, ARMS, BAR, DEPLOY, FIRST, FULL, GATE_TIMEOUT, PATIENCE_SECONDS, STALL, STALL_SECONDS, STAR,
+                              SEARCHES, TAP, UNGATED, WAIT, Action, battle_stalled, decide, gate_open, star_won)
 from vision.anchors import THRESHOLD, Match, peak_scores
-from vision.buildings import MODEL_PATH, Building, detect_buildings, load_detector
+from vision.buildings import MODEL_PATH, Building, detect_buildings, load_detector, still_standing
 from vision.buttons import load_button_templates
 from vision.deploy import DeployPoint, card_spent, deck_slots, deploy_points, outline_lines, outline_mask
 from vision.glyphs import load_digit_templates
@@ -47,38 +47,35 @@ from vision.result import load_result_templates, read_result
 from vision.screens import Screen, classify
 
 ROOT = Path(__file__).resolve().parent
-RESULT_SETTLE_SECONDS = 1.0  # "You got" must read the same for this long before it counts
-HOME_SETTLE_SECONDS = 2.0  # home must hold this long before Battle is tapped: a reward crate pops up over it
-# ~0.5 s after home appears (live 2026-11-20), and tapping Battle first left the crate unopened
-SCOUT_SETTLE_SECONDS = 0.6  # a readable loot panel must hold this long before the base is judged
-SCOUT_UNREADABLE_SECONDS = 2.0  # an unreadable panel is skipped only this long after the base appeared
-UNKNOWN_SAVE_SECONDS = 5.0  # an unrecognized stretch is saved only once it outlasts a cloud (live: under 1 s)
-clock = time.monotonic  # every timing reads this, so tests can drive time
+RESULT_SETTLE_SECONDS = 1.0
+HOME_SETTLE_SECONDS = 2.0
+SCOUT_SETTLE_SECONDS = 0.6
+SCOUT_UNREADABLE_SECONDS = 2.0
+UNKNOWN_SAVE_SECONDS = 5.0
+clock = time.monotonic
 UNKNOWN_DIR = ROOT / "templates" / "unknown"
 SCOUT_DIR = ROOT / "templates" / "scout"
-BASES_LOG = "bases.jsonl"  # in SCOUT_DIR: one JSON record per judged base
-BATTLES_LOG = "battles.jsonl"  # in SCOUT_DIR: one per settled result, pointing at its base
-RUNS_LOG = "runs.jsonl"  # in SCOUT_DIR: one per start, the code and settings every record of that run came from
-RECORDING = True  # False under --no-save: nothing is written to SCOUT_DIR (unknown frames are still kept)
-BATTLE_FRAME_SECONDS = 5.0  # a battle frame is kept this often from the deploy (training data for what got destroyed)
+BASES_LOG = "bases.jsonl"
+BATTLES_LOG = "battles.jsonl"
+RUNS_LOG = "runs.jsonl"
+RECORDING = True
+BATTLE_FRAME_SECONDS = 5.0
 WINDOW = "bot"
-VIEW_FPS = 30  # the --show window's refresh cap; the video arrives at up to 60, findings at ~3.6
+VIEW_FPS = 30
 
 ITERATIONS = 40
-rng = random.Random()  # draws each battle's arm; the tests seed their own
+rng = random.Random()
 
 TOWN_HALL = 11
 ARMY_BOOST = False
 EVENT = False
 
-# The army, slot by slot left to right, as (kind, count). Slots are found on screen; only
-# what is in them is declared here, so reordering the army means editing this line.
 #   troop: tap the card, then `count` drops cycling the deploy points
 #   hero:  tap the card, one drop; the ability fires HERO_ABILITY_DELAY s later (card tapped again)
 #   spell: located but not cast -- aiming waits for building detection (Phase 4/5)
-DECK = (("troop", 24), ("skip", 1), ("hero", 1), ("spell", 11), ("skip", 1))
+DECK = (("troop", 24), ("skip", 1),("hero", 1), ("hero", 1), ("spell", 11))
 HERO_ABILITY_DELAY = 10.0
-MIN_DEPLOY_POINTS = 12  # fewer means the outline was not found (not fully drawn yet, or a dark map skin)
+MIN_DEPLOY_POINTS = 12
 OUTLINE_SECONDS = 5.0
 CARD_CHECK_SECONDS = 3.0
 
@@ -181,6 +178,7 @@ def save_run() -> str:
         "hero_ability_delay": HERO_ABILITY_DELAY,
         "stall_seconds": STALL_SECONDS,
         "arms": ARMS,
+        "searches": SEARCHES,
         "town_hall": TOWN_HALL,
         "army_boost": ARMY_BOOST,
         "event": EVENT,
@@ -190,7 +188,8 @@ def save_run() -> str:
 
 
 def base_record(stamp: str, run_id: str, reading: LootReading, decision: str, buildings: list[Building],
-                points: list[DeployPoint], frame_file: str, search_seconds: float | None, nexts: int = 0) -> dict:
+                points: list[DeployPoint], frame_file: str, search_seconds: float | None, nexts: int = 0,
+                search: str = BAR) -> dict:
     """One judged base as Phase 5 will read it back: enough to compute features for a base whose
     frame was not kept. A battle record points back at it by `id`."""
 
@@ -199,11 +198,10 @@ def base_record(stamp: str, run_id: str, reading: LootReading, decision: str, bu
         "run": run_id,
         "decision": decision,
         "frame": frame_file,
-        # From the Attack / Next tap to this base being judged: clouds, panel settling, all of it.
         "search_seconds": None if search_seconds is None else round(search_seconds, 1),
-        "nexts": nexts,  # bases skipped in a row before this one; an attack at MAX_NEXTS is the search cap's
+        "nexts": nexts,
+        "search": search,
         **loot_fields(reading, "loot"),
-        # Detections depend on the model: a retrained one would count differently.
         "detector": MODEL_PATH.name,
         "buildings": [{**asdict(b), "conf": round(b.conf, 3)} for b in buildings],
         "deploy_points": [[p.x, p.y] for p in points],
@@ -211,7 +209,7 @@ def base_record(stamp: str, run_id: str, reading: LootReading, decision: str, bu
 
 
 def save_base(frame, run_id: str, reading: LootReading, decision: str, buildings: list[Building],
-              points: list[DeployPoint], search_seconds: float | None, nexts: int = 0) -> str:
+              points: list[DeployPoint], search_seconds: float | None, nexts: int = 0, search: str = BAR) -> str:
     """Log a judged base to bases.jsonl with its frame, and return its id. Skipped bases keep their
     frame too: unlabeled detector data. `decision` is the loot rule's; an "attack" with no battle
     pointing at it was skipped for want of a deploy outline. (index.csv is the frozen Phase 4 log.)"""
@@ -219,7 +217,7 @@ def save_base(frame, run_id: str, reading: LootReading, decision: str, buildings
     stamp = f"{datetime.now():%Y%m%d_%H%M%S_%f}"
     frame_file = save_png(frame, f"scout_{stamp}.png")
     append_record(BASES_LOG, base_record(stamp, run_id, reading, decision, buildings, points, frame_file,
-                                         search_seconds, nexts))
+                                         search_seconds, nexts, search))
     return stamp
 
 
@@ -248,10 +246,9 @@ def save_battle(frame, run_id: str, result: LootReading, base_id: str | None, ba
         "run": run_id,
         "base": base_id,
         **loot_fields(result, "got"),
-        # From the army going down to "You got" settling: includes the count-up and RESULT_SETTLE_SECONDS.
         "battle_seconds": None if battle_seconds is None else round(battle_seconds, 1),
         "loot_trace": trace,
-        "ended_early": ended_by is not None,  # a rule that misjudged shows as loot cut short here
+        "ended_early": ended_by is not None,
         "arm": arm,
         "ended_by": ended_by,
         "end_tap": end_tap,
@@ -272,21 +269,22 @@ class Findings:
     action: Action
     peaks: dict[str, Match]
     reading: LootReading | None
-    slots: list[Match]  # deck cards: on the scout screen, and in battle under --show
-    spent: list[bool]  # per slot, in battle: the card is greyed out
-    points: list[DeployPoint]  # in battle: the points the army went down on
-    buildings: list[Building] | None  # in battle: the attacked base's, found on its scout frame
+    slots: list[Match]
+    spent: list[bool]
+    points: list[DeployPoint]
+    buildings: list[Building] | None
     tap: tuple[int, int] | None
     unknown_seconds: float
     battles: int
-    lines: object  # the deploy outline (np.ndarray); in battle the scout frame's, so it trails a pan
-    arm: str | None  # this battle's stop rule, once the army is down
-    trace: list[list]  # this battle's Available Loot trace, a copy
-    looted: tuple[int, int, int]  # the run so far
-    minutes: float  # since the run started
-    nexts: int = 0  # bases skipped in a row
-    searches: int = 0  # Find a Match and Next taps this run
-    since_drop: float | None = None  # seconds since the army went down, in battle
+    lines: object
+    arm: str | None
+    trace: list[list]
+    looted: tuple[int, int, int]
+    minutes: float 
+    nexts: int = 0
+    searches: int = 0
+    since_drop: float | None = None
+    search: str = BAR
 
 
 SCREEN_NAMES = {
@@ -305,11 +303,14 @@ def situation(f: Findings) -> list[tuple[str, tuple]]:
         if not f.reading.ok:
             return [("loot panel unreadable, skipping soon", RED)]
         total = f.reading.gold + f.reading.elixir
-        clears = total >= thresholds.MIN_TOTAL
         row = [(f"gold {f.reading.gold:,}", YELLOW), (f"elixir {f.reading.elixir:,}", PINK),
-               (f"dark {f.reading.dark_elixir:,}", PURPLE),
-               (f"gold+elixir {total / 1e6:.2f}M, {'clears' if clears else 'under'} the "
-                f"{thresholds.MIN_TOTAL / 1e6:.1f}M bar", GREEN if clears else RED)]
+               (f"dark {f.reading.dark_elixir:,}", PURPLE)]
+        if f.search == FIRST:
+            row.append((f"gold+elixir {total / 1e6:.2f}M; this search attacks the first readable base", CYAN))
+            return row
+        clears = total >= thresholds.MIN_TOTAL
+        row.append((f"gold+elixir {total / 1e6:.2f}M, {'clears' if clears else 'under'} the "
+                    f"{thresholds.MIN_TOTAL / 1e6:.1f}M bar", GREEN if clears else RED))
         if f.nexts:
             row.append((f"skipped {f.nexts} in a row (attacks anyway after {thresholds.MAX_NEXTS})", GREY))
         return row
@@ -493,6 +494,7 @@ def farm(args, device, buttons, digits, result_digits, detector, view: Viewer | 
     searches = 0
     nexts = 0  # bases skipped in a row since the last deploy (the search cap, thresholds.MAX_NEXTS)
     unreadable = 0  # judged bases in a row whose loot panel could not be read (thresholds.MAX_UNREADABLE)
+    search = rng.choice(SEARCHES)  # how this search picks its base; drawn again after each deploy
     started = clock()
     tapped_on, tapped_at = None, 0.0  # the screen of the last gated tap, and when
     last_screen, frames_on_screen = None, 0
@@ -589,13 +591,13 @@ def farm(args, device, buttons, digits, result_digits, detector, view: Viewer | 
             end_with = "claim-reward"
 
         action = decide(screen, settled if screen is Screen.RESULT else scout_settled, unknown_seconds, end_with,
-                        end_rule, nexts, unreadable)
+                        end_rule, nexts, unreadable, search)
         judged = scout_settled is not None and not scout_saved
         if judged:
             buildings = detect_buildings(frame, detector)
             decision = "attack" if action.kind == DEPLOY else "next"
             base_id = save_base(frame, run_id, scout_settled, decision, buildings, deploy_points(frame),
-                                None if searched_at is None else now - searched_at, nexts)
+                                None if searched_at is None else now - searched_at, nexts, search)
             scout_saved = True
             unreadable = 0 if scout_settled.ok else unreadable + 1
 
@@ -662,15 +664,17 @@ def farm(args, device, buttons, digits, result_digits, detector, view: Viewer | 
                 attacked_view = (lines, points, buildings)  # drawn over the battle that follows
             if screen in (Screen.BATTLE, Screen.END_CONFIRM) and attacked_view is not None:
                 lines, shown_points, _ = attacked_view
-            if screen is Screen.BATTLE:  # detected again each step, so a destroyed building's box goes (~18 ms)
-                shown_buildings = detect_buildings(frame, detector)
+            if screen is Screen.BATTLE and attacked_view is not None:
+                # Detected again each step (~18 ms), so a destroyed building's box goes; rubble reads as a weak
+                # gold_storage, so only confident boxes matching a scouted building nearby are kept
+                shown_buildings = still_standing(detect_buildings(frame, detector), attacked_view[2] or [])
             if screen is Screen.BATTLE:
                 slots = deck_slots(frame)
                 spent = [kind == "troop" and card_spent(frame, slot) for slot, (kind, _) in zip(slots, DECK)]
             view.publish(frame, Findings(step, screen, action, peaks, reading, slots, spent, shown_points,
                                          shown_buildings, tap, unknown_seconds, battles, lines, arm, list(trace),
                                          looted, (clock() - started) / 60, nexts, searches,
-                                         None if deployed_at is None else clock() - deployed_at))
+                                         None if deployed_at is None else clock() - deployed_at, search))
 
         if args.dry_run:
             if tap is not None:
@@ -704,6 +708,7 @@ def farm(args, device, buttons, digits, result_digits, detector, view: Viewer | 
                 deployed_at, trace, battle_frames, last_battle = clock(), [], [], None
                 nexts, unreadable = 0, 0
                 surrender_seen, ended_by, end_tap, arm = False, None, None, rng.choice(ARMS)
+                search = rng.choice(SEARCHES)  # the next search's
                 attacked_id, deployed = base_id, [[p.x, p.y] for p in points]
                 heroes = deploy_army(device, slots, points)
                 troops = [slot for slot, (kind, _) in zip(slots, DECK) if kind == "troop"]

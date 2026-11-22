@@ -53,3 +53,24 @@ def detect_buildings(frame: np.ndarray, model: YOLO) -> list[Building]:
             seen.add(name)
         buildings.append(Building(name, round(x0), round(y0), round(x1), round(y1), conf))
     return buildings
+
+
+
+STANDING_CONF = 0.6  # in battle, rubble reads as gold_storage at 0.3-0.5 (live 2026-11-20); 95% of intact boxes clear it
+STANDING_REACH = 100  # px between a battle box's centre and the scout box it matches: a pan moved the view
+# 57-69 px in battles from 10-31 and 11-16, about one box height, so overlap alone would lose them
+
+
+def still_standing(live: list[Building], scouted: list[Building]) -> list[Building]:
+    """The detections on a battle frame that are buildings the scout frame found there: confident, and of
+    the same class as a scout box nearby. Rubble is the detector's blind spot (it was never labelled): a
+    destroyed storage or mine often reads as a low-confidence gold_storage."""
+
+    def centre(b: Building) -> tuple[float, float]:
+        return (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2
+
+    def near(a: Building, b: Building) -> bool:
+        (ax, ay), (bx, by) = centre(a), centre(b)
+        return (ax - bx) ** 2 + (ay - by) ** 2 <= STANDING_REACH ** 2
+
+    return [b for b in live if b.conf >= STANDING_CONF and any(s.name == b.name and near(s, b) for s in scouted)]

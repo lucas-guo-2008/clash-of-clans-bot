@@ -2,7 +2,7 @@
 
 import pytest
 
-from policy.navigator import (ABORT, DEPLOY, GATE_STABLE_FRAMES, GATE_TIMEOUT, PATIENCE_SECONDS, STALL_SECONDS,
+from policy.navigator import (ABORT, DEPLOY, FIRST, GATE_STABLE_FRAMES, GATE_TIMEOUT, PATIENCE_SECONDS, STALL_SECONDS,
                               STAR_STABLE_FRAMES, TAP, WAIT, battle_stalled, decide, gate_open, star_won)
 from policy.thresholds import should_attack
 from tests.conftest import MAX_NEXTS, MIN_TOTAL  # pinned there, whatever thresholds.py holds
@@ -65,6 +65,12 @@ def test_search_cap_attacks_a_poor_base_after_enough_skips_in_a_row():
     # Offers that drifted below the threshold must not search forever.
     assert decide(Screen.SCOUT, POOR, 0, nexts=MAX_NEXTS - 1).kind == TAP
     assert decide(Screen.SCOUT, POOR, 0, nexts=MAX_NEXTS).kind == DEPLOY
+
+
+def test_first_base_search_attacks_any_readable_base_and_no_unread_one():
+    assert decide(Screen.SCOUT, POOR, 0, search=FIRST).kind == DEPLOY
+    action = decide(Screen.SCOUT, loot(None, None, None, ok=False), 0, search=FIRST)
+    assert (action.kind, action.anchor) == (TAP, "next-button")
 
 
 def test_search_cap_never_attacks_an_unread_base():

@@ -22,9 +22,11 @@ STAR = "star"
 STALL = "stall"
 FULL = "full"
 END_WHY = {STAR: "first star won, end the battle", STALL: "loot has stopped coming, end the battle"}
-# Live A/B 2026-11-16, 84 battles: star earned about +45% loot per hour over stall. (FULL,) shows whole
-# battles; (STAR, STALL) randomizes per battle again for another comparison.
 ARMS = (STAR,)
+
+BAR = "bar"
+FIRST = "first"
+SEARCHES = (BAR, FIRST)
 
 # Taps the gate does not hold: the crate takes several taps on one screen, and its last pin darkens
 # on the last one it needs, so the screen itself says when to stop.
@@ -44,13 +46,14 @@ class Action:
 
 
 def decide(screen: Screen, reading: LootReading | None, unknown_seconds: float,
-           end_with: str | None = None, end_rule: str = STALL, nexts: int = 0, unreadable: int = 0) -> Action:
+           end_with: str | None = None, end_rule: str = STALL, nexts: int = 0, unreadable: int = 0,
+           search: str = BAR) -> Action:
     """Given a screen, the loot showing on it, and how long we have
     been lost, return an action. `end_with` is the button
     that ends this battle (End Battle or Surrender), once main.py has judged it over by `end_rule`, or
     on a result screen the one that leaves it (Return Home, or Claim Reward when a crate was earned).
     `nexts` is how many bases this search has skipped in a row, `unreadable` how many of the last ones in a
-    row had a loot panel that could not be read."""
+    row had a loot panel that could not be read. `search` is how this search picks its base (BAR or FIRST)."""
 
     if screen is Screen.HOME:
         return Action(TAP, "battle", "open the attack menu")
@@ -64,6 +67,8 @@ def decide(screen: Screen, reading: LootReading | None, unknown_seconds: float,
     if screen is Screen.SCOUT:
         if reading is None:
             return Action(WAIT, why="waiting for the loot panel to settle")
+        if search == FIRST and reading.ok:
+            return Action(DEPLOY, why="first readable base of this search (first-base arm)")
         if should_attack(reading):
             return Action(DEPLOY, why="loot clears the threshold")
         if reading.ok and nexts >= thresholds.MAX_NEXTS:
