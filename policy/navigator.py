@@ -26,7 +26,7 @@ ARMS = (STAR,)
 
 BAR = "bar"
 FIRST = "first"
-SEARCHES = (BAR, FIRST)
+SEARCHES = (BAR,)
 
 # Taps the gate does not hold: the crate takes several taps on one screen, and its last pin darkens
 # on the last one it needs, so the screen itself says when to stop.

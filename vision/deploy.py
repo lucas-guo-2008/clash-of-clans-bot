@@ -37,7 +37,6 @@ MAX_POINTS = 24
 RED_CLEARANCE = 20
 GRASS_MIN_G = 90
 
-# Screen furniture: blanked from the mask (the Next button's rim is a long thin red edge) and never tapped. (x0, y0, x1, y1).
 UI_RECTS = (
     (0, 0, 450, 320),  # available loot panel
     (840, 0, 1090, 120),  # battle timer
@@ -47,9 +46,6 @@ UI_RECTS = (
     (0, 870, 1920, 1080),  # troop deck
 )
 
-# Deck slots are found by their outlines, not their art (hero art is dark, spell art is
-# white): a card's left and right borders are vertical edges over most of its height, and
-# real cards are 130-134 px wide, 139 when raised as the selected card.
 DECK_Y = (888, 1072)  # the reported card box; its centre is where a card is tapped
 EDGE_Y = (900, 1055)  # inside the card body, clear of the rounded corners
 EDGE_STEP = 40  # grey-level change across 2 px that counts as an edge
@@ -93,6 +89,12 @@ def outline_lines(mask: np.ndarray) -> np.ndarray:
 
 
 def deploy_points(frame: np.ndarray) -> list[DeployPoint]:
+    return spread(deploy_candidates(frame), MAX_POINTS)
+
+
+def deploy_candidates(frame: np.ndarray) -> list[DeployPoint]:
+    """Every ray's point, in ray order: one per ray whose outermost outline hit has grass clear of red past it."""
+
     if frame.shape[:2] != FRAME_SIZE:
         raise ValueError(
             f"expected a {FRAME_SIZE[1]}x{FRAME_SIZE[0]} frame, got {frame.shape[1]}x{frame.shape[0]}; "
@@ -124,10 +126,24 @@ def deploy_points(frame: np.ndarray) -> list[DeployPoint]:
         pb, pg, pr = (int(v) for v in frame[y, x])
         if pg > pb and pg > pr and pg > GRASS_MIN_G:
             found.append(DeployPoint(x, y))
+    return found
 
-    if len(found) <= MAX_POINTS:
-        return found
-    return [found[i] for i in np.linspace(0, len(found) - 1, MAX_POINTS).astype(int)]
+
+def spread(points: list[DeployPoint], k: int) -> list[DeployPoint]:
+    """The k points farthest apart (greedy farthest-point), kept in ray order. The outline is found only in
+    stretches, and evenly spaced rays put runs of points ~17 px apart there; picking every n-th ray kept those
+    runs (live 2026-11-22: 43% of points within 40 px of another, 29% picked this way)."""
+
+    if len(points) <= k:
+        return points
+    xy = np.array([(p.x, p.y) for p in points], float)
+    first = int(np.argmax(np.hypot(*(xy - xy.mean(0)).T)))
+    chosen, gap = [first], np.hypot(*(xy - xy[first]).T)
+    for _ in range(k - 1):
+        i = int(np.argmax(gap))
+        chosen.append(i)
+        gap = np.minimum(gap, np.hypot(*(xy - xy[i]).T))
+    return [points[i] for i in sorted(chosen)]
 
 
 def deck_slots(frame: np.ndarray) -> list[Match]:

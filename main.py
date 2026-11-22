@@ -38,7 +38,8 @@ from policy.navigator import (ABORT, ARMS, BAR, DEPLOY, FIRST, FULL, GATE_TIMEOU
 from vision.anchors import THRESHOLD, Match, peak_scores
 from vision.buildings import MODEL_PATH, Building, detect_buildings, load_detector, still_standing
 from vision.buttons import load_button_templates
-from vision.deploy import DeployPoint, card_spent, deck_slots, deploy_points, outline_lines, outline_mask
+from vision.deploy import (MAX_POINTS, DeployPoint, card_spent, deck_slots, deploy_candidates, outline_lines, outline_mask,
+                           spread)
 from vision.glyphs import load_digit_templates
 from vision.loot import LootReading, read_loot
 from vision.overlay import (CYAN, GREEN, GREY, MAGENTA, ORANGE, PINK, PURPLE, RED, WHITE, YELLOW, draw_anchors,
@@ -63,7 +64,7 @@ BATTLE_FRAME_SECONDS = 5.0
 WINDOW = "bot"
 VIEW_FPS = 30
 
-ITERATIONS = 40
+ITERATIONS = 10
 rng = random.Random()
 
 TOWN_HALL = 11
@@ -469,6 +470,7 @@ def farm(args, device, buttons, digits, result_digits, detector, view: Viewer | 
     settled = None  # this result screen's reading, once it held for RESULT_SETTLE_SECONDS
     result_counted = False  # this battle's result is counted; the screen can come back through clouds after Return Home
     scout_values, scout_since, scout_seen = None, 0.0, None  # this base's latest loot reading, since when, first seen
+    outline, outline_before = [], 0  # this base's fullest set of deploy candidates, and the last frame's count
     scout_saved = False  # this base is logged in BASES_LOG
     buildings = None  # this base's detections, found once when it is judged
     heroes: list[Match] = []  # deployed hero cards whose ability has not been used yet
@@ -557,6 +559,7 @@ def farm(args, device, buttons, digits, result_digits, detector, view: Viewer | 
                 result_counted = False
 
         scout_settled = None
+        candidates = deploy_candidates(frame) if screen is Screen.SCOUT else []
         if screen is Screen.SCOUT:
             values = (reading.gold, reading.elixir, reading.dark_elixir)
             if values != scout_values:
@@ -568,6 +571,7 @@ def farm(args, device, buttons, digits, result_digits, detector, view: Viewer | 
                 scout_settled = reading
         else:
             scout_values, scout_seen, scout_saved, buildings = None, None, False, None
+            outline, outline_before = [], 0
 
         line = f"step {step:>3}  {screen.value:<12} {describe(matches)}"
         if reading is not None:
@@ -596,7 +600,7 @@ def farm(args, device, buttons, digits, result_digits, detector, view: Viewer | 
         if judged:
             buildings = detect_buildings(frame, detector)
             decision = "attack" if action.kind == DEPLOY else "next"
-            base_id = save_base(frame, run_id, scout_settled, decision, buildings, deploy_points(frame),
+            base_id = save_base(frame, run_id, scout_settled, decision, buildings, spread(candidates, MAX_POINTS),
                                 None if searched_at is None else now - searched_at, nexts, search)
             scout_saved = True
             unreadable = 0 if scout_settled.ok else unreadable + 1
@@ -607,14 +611,23 @@ def farm(args, device, buttons, digits, result_digits, detector, view: Viewer | 
             waited = f"{now - tapped_at:.1f}/{GATE_TIMEOUT:.0f} s"
             action = Action(WAIT, why=f"holding until the screen changes after the last tap ({waited})")
 
+        # The outline fades in over the first second or so of a base, and a frame partway through shows only its
+        # brightest stretches (live 2026-11-22: most judged frames had no points, the deploy a moment later had
+        # every side). Deploy once the count stops growing, on the fullest frame seen: the view does not move.
+        fading_in = len(candidates) > outline_before
+        if len(candidates) >= len(outline):
+            outline = candidates
+        outline_before = len(candidates)
         slots, points = [], []
         if screen is Screen.SCOUT and (args.show or action.kind == DEPLOY):
-            slots, points = deck_slots(frame), deploy_points(frame)
+            slots, points = deck_slots(frame), spread(outline, MAX_POINTS)
         if screen is Screen.HOME and action.kind == TAP and now - screen_since < HOME_SETTLE_SECONDS:
             action = Action(WAIT, why=f"home for {now - screen_since:.1f}/{HOME_SETTLE_SECONDS:.0f} s, in case a reward crate pops up")
         # The outline is not always fully drawn, and on a dark map skin not found at all. Drops inside the red
         # zone are refused, so wait for a better frame rather than guess, then give up on the base.
-        if action.kind == DEPLOY and len(points) < MIN_DEPLOY_POINTS:
+        if action.kind == DEPLOY and fading_in and now - scout_seen < OUTLINE_SECONDS:
+            action = Action(WAIT, why=f"deploy outline still filling in ({len(candidates)} candidates)")
+        elif action.kind == DEPLOY and len(points) < MIN_DEPLOY_POINTS:
             if now - scout_seen < OUTLINE_SECONDS:
                 action = Action(WAIT, why=f"deploy outline not found yet ({len(points)} points)")
             else:
@@ -649,7 +662,7 @@ def farm(args, device, buttons, digits, result_digits, detector, view: Viewer | 
             unknown_saved = True
 
         if action.kind == DEPLOY:
-            print(f"        {len(slots)}/{len(DECK)} deck cards, {len(points)} deploy points")
+            print(f"        {len(slots)}/{len(DECK)} deck cards, {len(points)} deploy points of {len(outline)}")
 
         tap = None
         if action.kind == TAP:

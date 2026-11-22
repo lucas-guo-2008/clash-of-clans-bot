@@ -223,6 +223,38 @@ def no_outline(scout):
     return image
 
 
+def half_outline(scout):
+    """A scout frame with the map west of x 960 painted grass: the outline partway through fading in."""
+
+    image = scout.copy()
+    keep = np.zeros(image.shape[:2], bool)
+    for x0, y0, x1, y1 in UI_RECTS:
+        keep[y0:y1, x0:x1] = True
+    keep[:, 960:] = True
+    image[~keep] = (60, 160, 90)
+    return image
+
+
+def test_deploy_waits_while_the_outline_fills_in(run, frame):
+    # Judged on a half-drawn outline that is still growing: wait, then drop on the whole one.
+    full = frame(SCOUT_AT)
+    code, taps = run([(no_outline(full), SCOUT - 2), (half_outline(full), 1), (SCOUT_AT, HOLD), (7, HOLD),
+                      (8, SETTLE + 2), ("cloud", HOLD), 25])
+    deploy = expected_deploy(full)
+    assert code == 0
+    assert as_planned(taps[: len(deploy)], full) == deploy
+
+
+def test_deploy_uses_the_fullest_outline_of_the_base(run, frame):
+    # The outline fades again: the drop goes on the fullest frame's points (the view has not moved).
+    full = frame(SCOUT_AT)
+    code, taps = run([(SCOUT_AT, SCOUT - 2), (half_outline(full), HOLD), (7, HOLD), (8, SETTLE + 2), ("cloud", HOLD),
+                      25])
+    deploy = expected_deploy(full)
+    assert code == 0
+    assert as_planned(taps[: len(deploy)], full) == deploy
+
+
 def test_no_outline_means_no_taps(run, frame):
     blank = no_outline(frame(SCOUT_AT))
     assert not deploy_points(blank)

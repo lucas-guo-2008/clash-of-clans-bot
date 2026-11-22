@@ -1,6 +1,9 @@
 """Deploy points and the first card are found on scout frames and nowhere else."""
 
+import math
+
 import cv2
+import numpy as np
 import pytest
 
 from vision.deploy import MAX_POINTS, UI_RECTS, card_spent, deck_slots, deploy_points
@@ -15,6 +18,19 @@ def test_outline_frame_gives_full_set_of_points(frame, n):
     assert len(points) == MAX_POINTS
     for p in points:
         assert not any(x0 <= p.x < x1 and y0 <= p.y < y1 for x0, y0, x1, y1 in UI_RECTS)
+
+
+# Frames whose outline gives well over MAX_POINTS candidates in runs: every n-th ray kept points 19-33 px
+# apart on each; the farthest-apart pick leaves none closer than 44.
+@pytest.mark.parametrize("n", [5, 6, 10, 11, 13, 14, 26, 47])
+def test_points_are_spread_out_and_in_ray_order(frame, n):
+    points = deploy_points(frame(n))
+    xy = np.array([(p.x, p.y) for p in points], float)
+    apart = np.hypot(*(xy[:, None] - xy[None]).transpose(2, 0, 1))
+    np.fill_diagonal(apart, np.inf)
+    angles = [math.atan2(p.y - 540, p.x - 960) % (2 * math.pi) for p in points]
+    assert apart.min() >= 40
+    assert angles == sorted(angles)  # the redeploy takes points from the opposite half of the list
 
 
 # Points the old finder put just past a wall, where the outline was hidden under the deck or not
