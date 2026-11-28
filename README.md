@@ -4,6 +4,10 @@ A computer-vision bot that farms loot in Clash of Clans by itself. It watches th
 screenshots, decides what to do, and taps the screen. There is no game API and no injected code:
 pixels in, touches out, against the real game running in an Android emulator on macOS.
 
+
+https://github.com/user-attachments/assets/d5f756aa-da3f-40ea-96d4-405bb6b93b02
+*One full cycle, sped up where nothing happens: the bot leaves home, skips 12 bases until one clears the loot bar, strikes three air defenses with lightning, drops the army along the edge it found, ends the battle at the first star with 83% of the loot taken, and goes home. Search 5×, battle 2×, the rest real time.*
+
 ![What the bot sees on a base it is about to attack](assets/what-the-bot-sees.jpg)
 
 *One frame as the bot sees it: the screen it recognised and its decision (top), the loot it read,
@@ -16,8 +20,7 @@ found (green).*
    village to a battle and back.
 2. **Reads the loot.** It reads an opponent's gold, elixir and dark elixir off the screen, digit by
    digit, and skips bases that hold too little.
-3. **Attacks.** It finds the edge of the area where troops may be dropped, spreads the whole army
-   around it, and fires the hero abilities.
+3. **Attacks.** It strikes the air defenses with lightning, finds the edge of the area where troops may be dropped, spreads the whole army around it, and fires the hero abilities.
 4. **Knows when to leave.** It ends the battle at the first star instead of waiting out the clock.
 5. **Keeps records.** Every base, battle and decision is logged, with frames, so a rule can be
    tested on past battles before it is tried live.
