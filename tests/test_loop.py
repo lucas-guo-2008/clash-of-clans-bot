@@ -240,6 +240,24 @@ def test_lightning_strikes_the_air_defenses_before_the_army(run, frame, monkeypa
     assert battle["spells"] == [[900, 300], [1200, 500]]
 
 
+def test_only_the_opening_drop_goes_down_before_the_battle_starts(run, frame, monkeypatch):
+    # On a laggy emulator the game drops the taps right after the one that starts the battle (live 2026-11-28: a
+    # whole air defense's bolts), so the rest waits for Surrender. Here the scout screen holds: no Surrender yet.
+    ads = [Building("air_defense", 870, 270, 930, 330, 0.95)]
+    monkeypatch.setattr(main, "detect_buildings", lambda f, model: ads)
+    spell = deck_slots(frame(SCOUT_AT))[[kind for kind, _ in main.DECK].index("spell")]
+    _, taps = run([(SCOUT_AT, SCOUT + 3)])
+    assert taps == [spell.centre, (900, 300)]
+
+
+def test_rest_of_the_deploy_goes_down_without_surrender_after_a_while(run, frame):
+    # The opening drop was missed or Surrender went unseen: the old one-burst deploy, a little late.
+    opening = math.ceil(main.OPENING_SECONDS / STEP) + 1
+    _, taps = run([(SCOUT_AT, SCOUT + opening)])
+    deploy = expected_deploy(frame(SCOUT_AT))
+    assert as_planned(taps, frame(SCOUT_AT)) == deploy
+
+
 def half_outline(scout):
     """A scout frame with the map west of x 960 painted grass: the outline partway through fading in."""
 

@@ -76,10 +76,14 @@ EVENT = False
 #   hero:  tap the card, one drop; the ability fires HERO_ABILITY_DELAY s later (card tapped again)
 #   spell: lightning, cast first: BOLTS_PER_TARGET on each detected air defense (policy/spells.py), `count` in all
 DECK = (("troop", 24), ("hero", 1),("hero", 1), ("hero", 1), ("spell", 11))
-HERO_ABILITY_DELAY = 10.0
+HERO_ABILITY_DELAY = 12.0
 MIN_DEPLOY_POINTS = 12
 OUTLINE_SECONDS = 5.0
 CARD_CHECK_SECONDS = 3.0
+# The first drop starts the battle, and on a laggy emulator the game drops the taps that follow it while the screen
+# turns over (live 2026-11-28: 3 of 9 bolts lost in every battle after the 6th; 11-22: ~3 troops refused per
+# battle). So one drop goes first, and the rest once Surrender shows, or after this long without it.
+OPENING_SECONDS = 2.0
 
 
 def describe(matches) -> str:
@@ -104,31 +108,41 @@ def run_summary(looted: tuple[int, int, int], searches: int, minutes: float) -> 
     return f"run: looted {looted[0]} gold, {looted[1]} elixir, {looted[2]} dark elixir across {searches} search{'es' if searches != 1 else ''} in {minutes:.1f} min"
 
 
-def deploy_army(device, slots: list[Match], points: list[DeployPoint],
-                buildings: list[Building]) -> tuple[list[Match], list[Building]]:
-    """Strike the air defenses with the spells, then drop every troop and hero card left to right, cycling the
-    deploy points. Returns the hero cards, for the ability tap later, and the air defenses struck."""
+def army_plan(slots: list[Match], points: list[DeployPoint],
+              buildings: list[Building]) -> tuple[list[Match | DeployPoint | Building], list[Match], list[Building]]:
+    """Every tap of the deploy, in order: the spells on the air defenses, then every troop and hero card left to
+    right, cycling the deploy points. Returns the taps, the hero cards (for the ability tap later), and the air
+    defenses struck. A selected card stays selected, so the plan can be split after any drop."""
 
+    plan: list[Match | DeployPoint | Building] = []
     struck = []
     for slot, (kind, count) in zip(slots, DECK):
         targets = spell_targets(buildings, count, BOLTS_PER_TARGET) if kind == "spell" else []
         if targets:
-            tap_match(device, slot)
+            plan.append(slot)
             for target in targets:
-                for _ in range(BOLTS_PER_TARGET):
-                    tap_building(device, target)
+                plan += [target] * BOLTS_PER_TARGET
             struck += targets
     drops = itertools.cycle(points)
     heroes = []
     for slot, (kind, count) in zip(slots, DECK):
         if kind not in ("troop", "hero"):
             continue
-        tap_match(device, slot)
-        for _ in range(count if kind == "troop" else 1):
-            tap_point(device, next(drops))
+        plan.append(slot)
+        plan += [next(drops) for _ in range(count if kind == "troop" else 1)]
         if kind == "hero":
             heroes.append(slot)
-    return heroes, struck
+    return plan, heroes, struck
+
+
+def tap_plan(device, plan: list[Match | DeployPoint | Building]) -> None:
+    for thing in plan:
+        if isinstance(thing, Match):
+            tap_match(device, thing)
+        elif isinstance(thing, DeployPoint):
+            tap_point(device, thing)
+        else:
+            tap_building(device, thing)
 
 
 def save_unknown(frame) -> Path:
@@ -487,6 +501,9 @@ def farm(args, device, buttons, digits, result_digits, detector, view: Viewer | 
     outline, outline_before = [], 0  # this base's fullest set of deploy candidates, and the last frame's count
     scout_saved = False  # this base is logged in BASES_LOG
     buildings = None  # this base's detections, found once when it is judged
+    rest: list = []  # the deploy's taps after the opening drop, held until the battle has started
+    opened_at = 0.0
+    planned_heroes: list[Match] = []
     heroes: list[Match] = []  # deployed hero cards whose ability has not been used yet
     troops: list[Match] = []
     spare = iter(())
@@ -601,7 +618,7 @@ def farm(args, device, buttons, digits, result_digits, detector, view: Viewer | 
         # Phase 5f, when the battle has stopped paying. The stall is the fallback for a battle with no star.
         # The full arm never ends a battle: the game does.
         end_with, end_rule = None, STALL
-        if screen is Screen.BATTLE and deployed_at is not None and not heroes and not troops and arm != FULL:
+        if screen is Screen.BATTLE and deployed_at is not None and not rest and not heroes and not troops and arm != FULL:
             if arm == STAR and star_won(surrender_seen, star_frames):
                 end_with, end_rule = "end-battle", STAR
             elif battle_stalled(trace, now - deployed_at):
@@ -625,6 +642,8 @@ def farm(args, device, buttons, digits, result_digits, detector, view: Viewer | 
         if tapped_on is not None and action.kind in (TAP, DEPLOY) and action.anchor not in UNGATED:
             waited = f"{now - tapped_at:.1f}/{GATE_TIMEOUT:.0f} s"
             action = Action(WAIT, why=f"holding until the screen changes after the last tap ({waited})")
+        if rest and action.kind in (TAP, DEPLOY):
+            action = Action(WAIT, why="opening drop down, the rest waits for the battle to start")
 
         # The outline fades in over the first second or so of a base, and a frame partway through shows only its
         # brightest stretches (live 2026-11-22: most judged frames had no points, the deploy a moment later had
@@ -738,14 +757,27 @@ def farm(args, device, buttons, digits, result_digits, detector, view: Viewer | 
                 surrender_seen, ended_by, end_tap, arm = False, None, None, rng.choice(ARMS)
                 search = rng.choice(SEARCHES)  # the next search's
                 attacked_id, deployed = base_id, [[p.x, p.y] for p in points]
-                heroes, struck = deploy_army(device, slots, points, buildings or [])
+                plan, planned_heroes, struck = army_plan(slots, points, buildings or [])
+                tap_plan(device, plan[:2])  # a card and its first drop
+                rest, opened_at = plan[2:], clock()
                 spells = [[(b.x0 + b.x1) // 2, (b.y0 + b.y1) // 2] for b in struck]
                 if struck:
                     print(f"        lightning: {BOLTS_PER_TARGET} bolts on each of {len(struck)} air defenses")
-                troops = [slot for slot, (kind, _) in zip(slots, DECK) if kind == "troop"]
+                troops = []
                 spare = itertools.islice(itertools.cycle(points), len(points) // 2, len(points) // 2 + len(points))
-                ability_at, check_at = clock() + HERO_ABILITY_DELAY, clock() + CARD_CHECK_SECONDS
                 tapped_on, tapped_at = screen, clock()
+
+        if rest and screen in (Screen.SCOUT, Screen.BATTLE):
+            started_battle = "surrender" in matches
+            if started_battle or clock() - opened_at >= OPENING_SECONDS:
+                if not started_battle:
+                    print(f"        no Surrender {OPENING_SECONDS:.0f} s after the opening drop: the rest goes down anyway")
+                tap_plan(device, rest)
+                rest, heroes = [], planned_heroes
+                troops = [slot for slot, (kind, _) in zip(slots or deck_slots(frame), DECK) if kind == "troop"]
+                ability_at, check_at = clock() + HERO_ABILITY_DELAY, clock() + CARD_CHECK_SECONDS
+        elif rest:
+            rest = []  # the battle ended (or the screen was lost) before it started
 
         if screen is Screen.BATTLE and heroes and clock() >= ability_at:
             for hero in heroes:
