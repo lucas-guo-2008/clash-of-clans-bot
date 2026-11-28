@@ -6,6 +6,7 @@ pixels in, touches out, against the real game running in an Android emulator on 
 
 
 https://github.com/user-attachments/assets/d5f756aa-da3f-40ea-96d4-405bb6b93b02
+
 *One full cycle, sped up where nothing happens: the bot leaves home, skips 12 bases until one clears the loot bar, strikes three air defenses with lightning, drops the army along the edge it found, ends the battle at the first star with 83% of the loot taken, and goes home. Search 5×, battle 2×, the rest real time.*
 
 ![What the bot sees on a base it is about to attack](assets/what-the-bot-sees.jpg)
