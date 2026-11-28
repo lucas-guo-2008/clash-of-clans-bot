@@ -17,13 +17,14 @@ YELLOW = (0, 220, 255)
 ORANGE = (0, 140, 255)
 PINK = (220, 90, 235)
 PURPLE = (200, 70, 150)
+BLUE = (240, 140, 40)
 
 # One colour per resource, so a base's loot reads at a glance
 BUILDING_COLOURS = {
     "gold_mine": YELLOW, "gold_storage": YELLOW,
     "elixir_collector": PINK, "elixir_storage": PINK,
     "dark_elixir_drill": PURPLE, "dark_elixir_storage": PURPLE,
-    "town_hall": ORANGE, "clan_castle": WHITE,
+    "town_hall": ORANGE, "clan_castle": WHITE, "air_defense": BLUE,
 }
 
 FONT = cv2.FONT_HERSHEY_SIMPLEX

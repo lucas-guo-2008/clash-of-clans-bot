@@ -31,8 +31,9 @@ import cv2
 
 from capture.adb import connect, grab_frame
 from capture.stream import Stream
-from control.tap import tap_match, tap_point
+from control.tap import tap_building, tap_match, tap_point
 from policy import thresholds
+from policy.spells import BOLTS_PER_TARGET, spell_targets
 from policy.navigator import (ABORT, ARMS, BAR, DEPLOY, FIRST, FULL, GATE_TIMEOUT, PATIENCE_SECONDS, STALL, STALL_SECONDS, STAR,
                               SEARCHES, TAP, UNGATED, WAIT, Action, battle_stalled, decide, gate_open, star_won)
 from vision.anchors import THRESHOLD, Match, peak_scores
@@ -42,7 +43,7 @@ from vision.deploy import (MAX_POINTS, DeployPoint, card_spent, deck_slots, depl
                            spread)
 from vision.glyphs import load_digit_templates
 from vision.loot import LootReading, read_loot
-from vision.overlay import (CYAN, GREEN, GREY, MAGENTA, ORANGE, PINK, PURPLE, RED, WHITE, YELLOW, draw_anchors,
+from vision.overlay import (BLUE, CYAN, GREEN, GREY, MAGENTA, ORANGE, PINK, PURPLE, RED, WHITE, YELLOW, draw_anchors,
                             draw_buildings, draw_deploy, draw_tap, with_header)
 from vision.result import load_result_templates, read_result
 from vision.screens import Screen, classify
@@ -73,8 +74,8 @@ EVENT = False
 
 #   troop: tap the card, then `count` drops cycling the deploy points
 #   hero:  tap the card, one drop; the ability fires HERO_ABILITY_DELAY s later (card tapped again)
-#   spell: located but not cast -- aiming waits for building detection (Phase 4/5)
-DECK = (("troop", 24), ("skip", 1),("hero", 1), ("hero", 1), ("spell", 11))
+#   spell: lightning, cast first: BOLTS_PER_TARGET on each detected air defense (policy/spells.py), `count` in all
+DECK = (("troop", 24), ("hero", 1),("hero", 1), ("hero", 1), ("spell", 11))
 HERO_ABILITY_DELAY = 10.0
 MIN_DEPLOY_POINTS = 12
 OUTLINE_SECONDS = 5.0
@@ -103,10 +104,20 @@ def run_summary(looted: tuple[int, int, int], searches: int, minutes: float) -> 
     return f"run: looted {looted[0]} gold, {looted[1]} elixir, {looted[2]} dark elixir across {searches} search{'es' if searches != 1 else ''} in {minutes:.1f} min"
 
 
-def deploy_army(device, slots: list[Match], points: list[DeployPoint]) -> list[Match]:
-    """Drop every troop and hero card left to right, cycling the deploy points.
-    Returns the hero cards, for the ability tap later."""
+def deploy_army(device, slots: list[Match], points: list[DeployPoint],
+                buildings: list[Building]) -> tuple[list[Match], list[Building]]:
+    """Strike the air defenses with the spells, then drop every troop and hero card left to right, cycling the
+    deploy points. Returns the hero cards, for the ability tap later, and the air defenses struck."""
 
+    struck = []
+    for slot, (kind, count) in zip(slots, DECK):
+        targets = spell_targets(buildings, count, BOLTS_PER_TARGET) if kind == "spell" else []
+        if targets:
+            tap_match(device, slot)
+            for target in targets:
+                for _ in range(BOLTS_PER_TARGET):
+                    tap_building(device, target)
+            struck += targets
     drops = itertools.cycle(points)
     heroes = []
     for slot, (kind, count) in zip(slots, DECK):
@@ -117,7 +128,7 @@ def deploy_army(device, slots: list[Match], points: list[DeployPoint]) -> list[M
             tap_point(device, next(drops))
         if kind == "hero":
             heroes.append(slot)
-    return heroes
+    return heroes, struck
 
 
 def save_unknown(frame) -> Path:
@@ -184,6 +195,7 @@ def save_run() -> str:
         "army_boost": ARMY_BOOST,
         "event": EVENT,
         "battle_frame_seconds": BATTLE_FRAME_SECONDS,
+        "bolts_per_target": BOLTS_PER_TARGET,
     })
     return stamp
 
@@ -224,7 +236,8 @@ def save_base(frame, run_id: str, reading: LootReading, decision: str, buildings
 
 def save_battle(frame, run_id: str, result: LootReading, base_id: str | None, battle_seconds: float | None,
                 trace: list[list], arm: str | None, ended_by: str | None, end_tap: list | None,
-                battle_frames: list[list], final_frame: str | None, deployed: list[list], redeployed: list[list]) -> None:
+                battle_frames: list[list], final_frame: str | None, deployed: list[list], redeployed: list[list],
+                spells: list[list] | None = None) -> None:
     """Log a settled result to battles.jsonl with its frame, so a misread "You got" can be read
     again. `base` is the attacked base's id in bases.jsonl; None (and no duration) when this run
     did not deploy the army, e.g. it was started mid-battle. `trace` is the battle screen's
@@ -255,6 +268,7 @@ def save_battle(frame, run_id: str, result: LootReading, base_id: str | None, ba
         "end_tap": end_tap,
         "deploy_points": deployed,
         "redeployed": redeployed,
+        "spells": spells or [],  # [x, y] of each air defense struck, BOLTS_PER_TARGET bolts apiece
         "battle_frames": battle_frames,
         "final_battle_frame": final_frame,
         "frame": frame_file,
@@ -343,7 +357,7 @@ def legend(f: Findings) -> list[tuple[str, tuple]]:
         row.append((f"{len(f.slots)} cards", GREEN))
     if f.buildings is not None:
         row += [(f"{len(f.buildings)} buildings:", WHITE), ("gold", YELLOW), ("elixir", PINK), ("dark", PURPLE),
-                ("town hall", ORANGE), ("clan castle", WHITE)]
+                ("town hall", ORANGE), ("clan castle", WHITE), ("air defense", BLUE)]
     if f.tap is not None:
         row.append(("next tap", RED))
     return row
@@ -478,6 +492,7 @@ def farm(args, device, buttons, digits, result_digits, detector, view: Viewer | 
     spare = iter(())
     check_at = 0.0
     redeployed: list[list] = []
+    spells: list[list] = []  # this battle's air defenses struck by lightning, [x, y]
     ability_at = 0.0
     attacked_id, deployed_at = None, None  # the base under attack (bases.jsonl id), and when its army went down
     base_id = None  # the base on screen, once judged; it becomes attacked_id only when the army goes down
@@ -622,7 +637,7 @@ def farm(args, device, buttons, digits, result_digits, detector, view: Viewer | 
         if screen is Screen.SCOUT and (args.show or action.kind == DEPLOY):
             slots, points = deck_slots(frame), spread(outline, MAX_POINTS)
         if screen is Screen.HOME and action.kind == TAP and now - screen_since < HOME_SETTLE_SECONDS:
-            action = Action(WAIT, why=f"home for {now - screen_since:.1f}/{HOME_SETTLE_SECONDS:.0f} s, in case a reward crate pops up")
+            action = Action(WAIT, why=f"home for {now - screen_since:.1f}/{HOME_SETTLE_SECONDS:.0f} s")
         # The outline is not always fully drawn, and on a dark map skin not found at all. Drops inside the red
         # zone are refused, so wait for a better frame rather than guess, then give up on the base.
         if action.kind == DEPLOY and fading_in and now - scout_seen < OUTLINE_SECONDS:
@@ -648,8 +663,8 @@ def farm(args, device, buttons, digits, result_digits, detector, view: Viewer | 
             print(f"        {run_summary(looted, searches, (clock() - started) / 60)}")
             final = None if last_battle is None else save_png(last_battle, f"battle_{attacked_id}_final.png")
             save_battle(frame, run_id, result, attacked_id, None if deployed_at is None else now - deployed_at, trace,
-                        arm, ended_by, end_tap, battle_frames, final, deployed, redeployed)
-            attacked_id, deployed_at, trace, ended_by, deployed, redeployed = None, None, [], None, [], []
+                        arm, ended_by, end_tap, battle_frames, final, deployed, redeployed, spells)
+            attacked_id, deployed_at, trace, ended_by, deployed, redeployed, spells = None, None, [], None, [], [], []
             arm, end_tap = None, None
             surrender_seen, attacked_view = False, None
             battle_frames, last_battle = [], None
@@ -723,7 +738,10 @@ def farm(args, device, buttons, digits, result_digits, detector, view: Viewer | 
                 surrender_seen, ended_by, end_tap, arm = False, None, None, rng.choice(ARMS)
                 search = rng.choice(SEARCHES)  # the next search's
                 attacked_id, deployed = base_id, [[p.x, p.y] for p in points]
-                heroes = deploy_army(device, slots, points)
+                heroes, struck = deploy_army(device, slots, points, buildings or [])
+                spells = [[(b.x0 + b.x1) // 2, (b.y0 + b.y1) // 2] for b in struck]
+                if struck:
+                    print(f"        lightning: {BOLTS_PER_TARGET} bolts on each of {len(struck)} air defenses")
                 troops = [slot for slot, (kind, _) in zip(slots, DECK) if kind == "troop"]
                 spare = itertools.islice(itertools.cycle(points), len(points) // 2, len(points) // 2 + len(points))
                 ability_at, check_at = clock() + HERO_ABILITY_DELAY, clock() + CARD_CHECK_SECONDS

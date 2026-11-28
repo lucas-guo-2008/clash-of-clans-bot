@@ -16,6 +16,7 @@ from policy.navigator import (GATE_STABLE_FRAMES, GATE_TIMEOUT, PATIENCE_SECONDS
 from policy.navigator import BAR as BAR_SEARCH, FIRST as FIRST_SEARCH
 from policy.navigator import FULL as FULL_ARM, STALL as STALL_ARM, STAR as STAR_ARM  # STALL here is a frame count
 from tests.conftest import SIX_CARD_DECK
+from vision.buildings import Building
 from vision.deploy import UI_RECTS, deck_slots, deploy_points
 
 CLOUD = "unknown_20260919_005725_732450.png"
@@ -221,6 +222,22 @@ def no_outline(scout):
         keep[y0:y1, x0:x1] = True
     image[~keep] = (60, 160, 90)
     return image
+
+
+def test_lightning_strikes_the_air_defenses_before_the_army(run, frame, monkeypatch, tmp_path):
+    ads = [Building("air_defense", 870, 270, 930, 330, 0.95), Building("air_defense", 1170, 470, 1230, 530, 0.9),
+           Building("air_defense", 570, 370, 630, 430, 0.5)]  # 11 bolts at 4 apiece: the weakest is left
+    monkeypatch.setattr(main, "detect_buildings", lambda f, model: ads)
+    code, taps = run([(SCOUT_AT, SCOUT), (7, HOLD), (8, SETTLE + 2), ("cloud", HOLD), 25])
+    spell = deck_slots(frame(SCOUT_AT))[[kind for kind, _ in main.DECK].index("spell")]
+    bolts = [spell.centre, *[(900, 300)] * 4, *[(1200, 500)] * 4]  # conftest pins BOLTS_PER_TARGET to 4
+    deploy = expected_deploy(frame(SCOUT_AT))
+    [battle] = read_log(tmp_path, main.BATTLES_LOG)
+
+    assert code == 0
+    assert taps[: len(bolts)] == bolts
+    assert as_planned(taps[len(bolts) : len(bolts) + len(deploy)], frame(SCOUT_AT)) == deploy
+    assert battle["spells"] == [[900, 300], [1200, 500]]
 
 
 def half_outline(scout):

@@ -1,12 +1,14 @@
 """Train the building detector on a set made by tools/build_dataset.py.
 
-Starts from COCO-pretrained nano weights (downloaded once to runs/pretrained/), writes the run
-to runs/<name>/ (curves, confusion matrix, weights), then copies the best checkpoint -- best
-mAP on valid -- to models/buildings_<name>.pt.
+Starts from the detector the bot uses now (vision.buildings.MODEL_PATH): a set with a new class gets a
+new output layer and keeps the rest, so a small corrected set is enough (v3 from v2, 2026-11-28: 105
+training frames, half v2's miscounts). Writes the run to runs/<name>/ (curves, confusion matrix,
+weights), then copies the best checkpoint -- best mAP on valid -- to models/buildings_<name>.pt.
+Point MODEL_PATH at the new file once tools/evaluate.py says it is better.
 
 Typical use:
 
-  python -m tools.train datasets/buildings_v2 v2
+  python -m tools.train datasets/buildings_v3 v3
 """
 
 import argparse
@@ -16,8 +18,9 @@ from pathlib import Path
 
 from ultralytics import YOLO
 
+from vision.buildings import MODEL_PATH
+
 ROOT = Path(__file__).resolve().parent.parent
-PRETRAINED = ROOT / "runs" / "pretrained" / "yolo26n.pt"
 RUNS_DIR = ROOT / "runs"
 MODELS_DIR = ROOT / "models"
 
@@ -39,9 +42,7 @@ def main() -> None:
     target = MODELS_DIR / f"buildings_{args.name}.pt"
     if target.exists():
         sys.exit(f"{target} exists; pick another name")
-    PRETRAINED.parent.mkdir(parents=True, exist_ok=True)
-
-    model = YOLO(PRETRAINED)
+    model = YOLO(MODEL_PATH)
     model.train(
         data=str((args.dataset / "data.yaml").resolve()),
         project=str(RUNS_DIR),

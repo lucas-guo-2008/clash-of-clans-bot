@@ -1,4 +1,4 @@
-"""Finding loot buildings on the scout screen with the Phase 4 YOLO detector."""
+"""Finding loot buildings and air defenses on the scout screen with the Phase 4 YOLO detector."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 from ultralytics import YOLO
 
-MODEL_PATH = Path(__file__).resolve().parent.parent / "models" / "buildings_v2.pt"
+MODEL_PATH = Path(__file__).resolve().parent.parent / "models" / "buildings_v3.pt"
 FRAME_SIZE = (1080, 1920)  # (h, w)
 
 IMGSZ = 1280

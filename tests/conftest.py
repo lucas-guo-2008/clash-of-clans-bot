@@ -39,6 +39,7 @@ def pinned_settings(monkeypatch):
     monkeypatch.setattr(main, "ITERATIONS", 1)
     monkeypatch.setattr(main, "ARMS", (STAR,))
     monkeypatch.setattr(main, "SEARCHES", (BAR,))
+    monkeypatch.setattr(main, "BOLTS_PER_TARGET", 4)
     monkeypatch.setattr(main, "HOME_SETTLE_SECONDS", 0.0)  # the sequences predate it; test_loop checks it on its own
 
 
