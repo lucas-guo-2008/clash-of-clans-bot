@@ -9,10 +9,13 @@ templates/digit_samples
 templates/initial_collection
 templates/unknown
 templates/scout
+templates/tap_labels
 # tools/frames.py pack: the test frames, uploaded as a release asset
 frames.zip
 datasets
 runs
+# base frames, labels and demos for the three-star bot (PLAN.md)
+/data/
 .DS_Store
 
 # Byte-compiled / optimized / DLL files

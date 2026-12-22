@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TEMPLATES = ROOT / "templates"
 MANIFEST = ROOT / "tests" / "frames.txt"
-TAG = "frames-v1"
+TAG = "frames-v2"
 URL = f"https://github.com/lucas-guo-2008/clash-of-clans-bot/releases/download/{TAG}/frames.zip"
 ZIP = ROOT / "frames.zip"  # written by pack for the upload (gitignored)
 
@@ -41,6 +41,7 @@ def pack() -> None:
     files = sorted((TEMPLATES / "initial_collection").glob("adb_frame_*.png"),
                    key=lambda p: int(p.stem.rsplit("_", 1)[1]))
     files += [TEMPLATES / "unknown" / name for name in UNKNOWN]
+    files += sorted((TEMPLATES / "tap_labels").glob("*.png"))  # tapped bases, for tests/test_labels.py
     lines = []
     with zipfile.ZipFile(ZIP, "w", zipfile.ZIP_STORED) as z:  # PNGs do not compress further
         for path in files:

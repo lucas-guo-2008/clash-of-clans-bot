@@ -30,6 +30,7 @@ jobs:
           path: |
             templates/initial_collection
             templates/unknown
+            templates/tap_labels
           key: frames-${{ hashFiles('tests/frames.txt') }}
 
       - name: Fetch the saved frames
