@@ -18,7 +18,7 @@ found (green).*
 ## What it does
 
 1. **Finds its way around.** It recognises each screen from its buttons and walks from the home
-   village to a battle and back.
+   village to a battle and back, opening the reward crates on the way.
 2. **Reads the loot.** It reads an opponent's gold, elixir and dark elixir off the screen, digit by
    digit, and skips bases that hold too little.
 3. **Attacks.** It strikes the air defenses with lightning, finds the edge of the area where troops may be dropped, spreads the whole army around it, and fires the hero abilities.
@@ -32,16 +32,29 @@ found (green).*
 |---|---|
 | **Ending at the first star** | **about +45% loot per hour** (41.9 vs 29.2 million per hour), measured live over 84 battles with each battle assigned its rule at random |
 | Replay check | +42%, replaying the star rule on the same night's stall-arm battles (prediction fixed beforehand: +50–65%) |
-| Loot threshold | about +20% more, estimated by replay; not yet measured live |
-| Building detector | finds 98.7% of loot buildings on unseen bases (YOLO, trained on 276 hand-checked frames) |
+| Lightning on air defenses | 28 of 28 battles won a star, against 33 of 40 with the same three heroes and no lightning (different days, not randomized); 48.7 million per hour over those 28, best run 57.8 over 10 |
+| Loot threshold | a tie, measured live over 49 battles: 35.7 vs 34.7 million per hour against attacking the first readable base (replay had estimated about +20%) |
+| Building detector | finds 98.7% of loot buildings on unseen bases (YOLO, trained on 276 hand-checked frames); retrained on 150 newer frames, it finds 97–98% of air defenses |
 | Reading numbers | exact on every saved frame, with no OCR library |
 | Speed | 3.6 decisions per second, end to end |
-| Tests | 260, running the whole bot against saved frames with no emulator |
+| Tests | 315, running the whole bot against saved frames with no emulator |
 
 Two things the data ruled out, which mattered as much as what it confirmed: a learned
 "is this base worth attacking" model could add only 3–8% over a single loot threshold even if it
 were perfect, so it was not built; and the old habit of waiting for loot to stop arriving wasted
 more than half of every battle.
+
+## What's next: three-starring bases
+
+The farming bot is finished. The next part is a model that looks at a base it has never seen and plans an
+attack that destroys all of it, trained in a simulator that is checked against this bot's real battles. The
+goal, method and to-do list are in **[PLAN.md](PLAN.md)**. The story so far, with the experiments behind it, is in
+[WRITEUP.md](WRITEUP.md).
+
+![Buildings marked on a held-out frame: white are classes the detector already knows, yellow are new](assets/claude-labels.jpg)
+
+*The first step is reading the whole base, not just the loot. White labels are building types the detector
+already knows; yellow are new ones, marked by Claude by eye.*
 
 ## Quick start
 
@@ -83,8 +96,8 @@ All settings are constants in the code, not flags.
 .venv/bin/python -m pytest -q
 ```
 
-About 85 seconds, no emulator needed. Saved frames are local data and not in this repository, so
-on a fresh clone the tests that need them are skipped.
+About two minutes, no emulator needed. The saved frames are not in git; `.venv/bin/python -m tools.frames fetch`
+downloads them (about 275 MB). Without them, the tests that need them are skipped.
 
 ## Layout
 
@@ -98,4 +111,5 @@ tools/      scripts for recording frames, cutting templates and training the det
 tests/      the test suite
 templates/  button and digit templates
 models/     the building detector
+assets/     pictures used in these documents
 ```
